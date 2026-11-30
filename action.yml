@@ -45,6 +45,18 @@ inputs:
   push-to-fork:
     required: false
     description: "Push to fork"
+  extra-dependencies:
+    required: false
+    default: ""
+    description: "Space-separated additional flake inputs to update in the same PR. The branch is still named after `dependency`."
+  pull-request-title:
+    required: false
+    default: ""
+    description: "Override the pull request title. Empty means the generated title."
+  commit-message:
+    required: false
+    default: ""
+    description: "Override the commit message. Empty means the generated message."
 runs:
   using: composite
   steps:
@@ -55,9 +67,24 @@ runs:
         input: ${{ inputs.dependency }}
         lockfile: ${{ inputs.path }}/flake.lock
 
+    - name: Snapshot flake.lock
+      shell: bash
+      env:
+        FLAKE_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        cp "$FLAKE_PATH/flake.lock" "$RUNNER_TEMP/flake.lock.before"
+
     - name: Update ${{ inputs.dependency }}
       shell: bash
-      run: nix flake update ${{ inputs.dependency }} --flake ${{ inputs.path }}
+      env:
+        DEPENDENCY: ${{ inputs.dependency }}
+        EXTRA_DEPENDENCIES: ${{ inputs.extra-dependencies }}
+        FLAKE_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        read -ra extra <<<"$EXTRA_DEPENDENCIES"
+        nix flake update "$DEPENDENCY" ${extra[@]+"${extra[@]}"} --flake "$FLAKE_PATH"
 
     - name: Get new commit
       id: get_new_commit
@@ -65,6 +92,19 @@ runs:
       with:
         input: ${{ inputs.dependency }}
         lockfile: ${{ inputs.path }}/flake.lock
+
+    - name: Check if flake.lock changed
+      id: lock_changed
+      shell: bash
+      env:
+        FLAKE_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        if cmp -s "$RUNNER_TEMP/flake.lock.before" "$FLAKE_PATH/flake.lock"; then
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Get commit details for ${{ inputs.dependency }} changes
       uses: fredsystems/compare-commits-action@99463327e6614016181c24b96fb1dccf3d120632 # v6.0.2
@@ -77,18 +117,66 @@ runs:
         token: ${{ inputs.github-token }}
         include-merge-commits: ${{ fromJSON(inputs.include-merge-commits) }}
 
+    - name: Check extra dependencies for ${{ inputs.dependency }}
+      id: extras
+      if: ${{ inputs.extra-dependencies != '' && steps.lock_changed.outputs.changed == 'true' }}
+      shell: bash
+      env:
+        EXTRA_DEPENDENCIES: ${{ inputs.extra-dependencies }}
+        FLAKE_PATH: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        read -ra extra <<<"$EXTRA_DEPENDENCIES"
+        before="$RUNNER_TEMP/flake.lock.before"
+        after="$FLAKE_PATH/flake.lock"
+        lines=()
+        for name in ${extra[@]+"${extra[@]}"}; do
+          old_target=$(jq -r --arg n "$name" '.nodes.root.inputs[$n] | if type == "string" then . else empty end' "$before")
+          new_target=$(jq -r --arg n "$name" '.nodes.root.inputs[$n] | if type == "string" then . else empty end' "$after")
+          if [ -z "$old_target" ] || [ -z "$new_target" ]; then
+            continue
+          fi
+
+          old_rev=$(jq -r --arg n "$old_target" '.nodes[$n].locked.rev // empty' "$before")
+          new_rev=$(jq -r --arg n "$new_target" '.nodes[$n].locked.rev // empty' "$after")
+          if [ -z "$old_rev" ] || [ -z "$new_rev" ] || [ "$old_rev" = "$new_rev" ]; then
+            continue
+          fi
+
+          line="- also updates \`$name\` \`${old_rev:0:8}\` -> \`${new_rev:0:8}\`"
+
+          locked_type=$(jq -r --arg n "$new_target" '.nodes[$n].locked.type // empty' "$after")
+          if [ "$locked_type" = "github" ]; then
+            owner=$(jq -r --arg n "$new_target" '.nodes[$n].locked.owner' "$after")
+            repo=$(jq -r --arg n "$new_target" '.nodes[$n].locked.repo' "$after")
+            line="$line ([compare](https://github.com/$owner/$repo/compare/$old_rev...$new_rev))"
+          fi
+
+          lines+=("$line")
+        done
+
+        delimiter="EOF_$(openssl rand -hex 8)"
+        {
+          echo "body<<$delimiter"
+          if [ "${#lines[@]}" -gt 0 ]; then
+            echo ""
+            printf '%s\n' "${lines[@]}"
+          fi
+          echo "$delimiter"
+        } >> "$GITHUB_OUTPUT"
+
     - name: Create a pull request to update ${{ inputs.dependency }}
-      if: ${{ steps.get_current_commit.outputs.rev != steps.get_new_commit.outputs.rev }}
+      if: ${{ steps.lock_changed.outputs.changed == 'true' }}
       id: create_pr
       uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8
       with:
-        commit-message: "chore(flake/${{ inputs.dependency }}): ${{ steps.get_current_commit.outputs.short-rev }} -> ${{ steps.get_new_commit.outputs.short-rev }}"
+        commit-message: "${{ inputs.commit-message != '' && inputs.commit-message || format('chore(flake/{0}): {1} -> {2}', inputs.dependency, steps.get_current_commit.outputs.short-rev, steps.get_new_commit.outputs.short-rev) }}"
         branch: "${{ inputs.pull-request-branch-prefix }}${{ inputs.dependency }}"
         delete-branch: ${{ fromJSON(inputs.delete-branch) }}
         author: ${{ inputs.pull-request-author }}
-        title: "chore(flake/${{ inputs.dependency }}): `${{ steps.get_current_commit.outputs.short-rev }}` -> `${{ steps.get_new_commit.outputs.short-rev }}`"
+        title: "${{ inputs.pull-request-title != '' && inputs.pull-request-title || format('chore(flake/{0}): `{1}` -> `{2}`', inputs.dependency, steps.get_current_commit.outputs.short-rev, steps.get_new_commit.outputs.short-rev) }}"
         token: ${{ inputs.pull-request-token }}
-        body: ${{ steps.compare_commits.outputs.differences }}
+        body: ${{ steps.compare_commits.outputs.differences }}${{ steps.extras.outputs.body }}
         labels: ${{ inputs.pull-request-labels }}
         push-to-fork: ${{ inputs.push-to-fork }}
 
