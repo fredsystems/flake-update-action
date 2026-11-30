@@ -24,6 +24,27 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
+### Updating several inputs in one PR
+
+Set `extra-dependencies` to update additional flake inputs in the same
+pull request as `dependency`. The branch is still named after
+`dependency` alone. Use `pull-request-title` and `commit-message` to
+override the generated title/commit message, for example to describe
+the combined update:
+
+```yaml
+- name: Update nixpkgs and home-manager together
+  uses: fredsystems/flake-update-action@*
+  with:
+    dependency: nixpkgs
+    extra-dependencies: home-manager
+    pull-request-title: "chore(flake): update nixpkgs and home-manager"
+    commit-message: "chore(flake): update nixpkgs and home-manager"
+    pull-request-token: ${{ secrets.ANOTHER_TOKEN }}
+    pull-request-author: "Me <me@me.com>"
+    github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
 ## Inputs
 
 ```yaml
@@ -68,4 +89,16 @@ inputs:
     require: false
     description: "Path to the flake file."
     default: "./"
+  extra-dependencies:
+    required: false
+    default: ""
+    description: "Space-separated additional flake inputs to update in the same PR. The branch is still named after `dependency`."
+  pull-request-title:
+    required: false
+    default: ""
+    description: "Override the pull request title. Empty means the generated title."
+  commit-message:
+    required: false
+    default: ""
+    description: "Override the commit message. Empty means the generated message."
 ```
