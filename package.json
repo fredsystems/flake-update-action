@@ -2,6 +2,10 @@
   "name": "flake-update-action",
   "private": true,
   "description": "Release tooling only: the action itself is the composite action.yml.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fredsystems/flake-update-action.git"
+  },
   "devDependencies": {
     "@semantic-release/commit-analyzer": "13.0.1",
     "@semantic-release/github": "12.0.11",
