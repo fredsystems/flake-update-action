@@ -1,0 +1,55 @@
+name: Release
+
+# main only receives merges that passed build-and-check (a required check),
+# so every push to main is releasable. semantic-release tags it and
+# publishes the GitHub release when the commits since the last tag call for
+# one (feat -> minor, fix/perf -> patch); otherwise it does nothing.
+on:
+  push:
+    branches: [main]
+
+concurrency: release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # semantic-release 26 needs Node >= 26.13 (release tooling only; the
+      # action itself is composite and has no Node runtime).
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install release tooling
+        run: npm ci
+
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npx semantic-release
+
+      # Callers that use a floating major ref (@v3) follow it to the new
+      # release. Fleet callers pin by SHA and are unaffected.
+      - name: Move the major tag
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          tag=$(git tag --points-at HEAD --list 'v*.*.*' | sort -V | tail -1)
+          if [ -z "$tag" ]; then
+            echo "No release on this commit; nothing to move."
+            exit 0
+          fi
+          major=${tag%%.*}
+          git tag -f "$major" "$tag"
+          git push -f origin "refs/tags/$major"
+          echo "$major -> $tag"

@@ -1,5 +1,7 @@
 # Release Notes
 
+> Release notes after v3.1.0 are on the [GitHub Releases page](https://github.com/fredsystems/flake-update-action/releases).
+
 ## [2.0.1](https://github.com/cpcloud/flake-update-action/compare/v2.0.0...v2.0.1) (2023-12-17)
 
 
