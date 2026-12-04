@@ -13,13 +13,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       # --- Install Nix via Determinate Systems ---
       - name: Set up Determinate Nix
-        uses: DeterminateSystems/determinate-nix-action@f296148a827001a9a82d3685b53210c06e5d3b67 # v3
+        uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a # v3.24.3
 
       - name: Use Determinate Cache
         uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
@@ -34,3 +34,68 @@ jobs:
             set -euxo pipefail
             pre-commit run --all-files
           '
+
+      # --- The action itself, as a dry run (no pull request) ---
+      # tests/fixture pins two non-flake inputs to old revisions. This runs
+      # the real steps (nix flake update, flake-dep-info-action,
+      # compare-commits-action, the extra-dependency summary and the PR
+      # composition) with `create-pull-request: false`, then checks the
+      # outputs.
+      - name: Dry run against the fixture flake
+        id: dry_run
+        uses: ./
+        with:
+          dependency: compare-commits-action
+          extra-dependencies: flake-dep-info-action
+          path: ./tests/fixture
+          github-token: ${{ github.token }}
+          pull-request-token: ${{ github.token }}
+          pull-request-author: "CI <ci@example.invalid>"
+          create-pull-request: "false"
+
+      - name: Check the dry run
+        env:
+          CHANGED: ${{ steps.dry_run.outputs.changed }}
+          OLD_REV: ${{ steps.dry_run.outputs.old-rev }}
+          NEW_REV: ${{ steps.dry_run.outputs.new-rev }}
+          TITLE: ${{ steps.dry_run.outputs.title }}
+          COMMIT_MESSAGE: ${{ steps.dry_run.outputs.commit-message }}
+          BODY: ${{ steps.dry_run.outputs.body }}
+          PR_NUMBER: ${{ steps.dry_run.outputs.pull-request-number }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          pinned=$(git show HEAD:tests/fixture/flake.lock | jq -r '.nodes["compare-commits-action"].locked.rev')
+          extra_pinned=$(git show HEAD:tests/fixture/flake.lock | jq -r '.nodes["flake-dep-info-action"].locked.rev')
+          head=$(jq -r '.nodes["compare-commits-action"].locked.rev' tests/fixture/flake.lock)
+          [ "$CHANGED" = true ] || fail "changed=$CHANGED, expected true"
+          [ "$OLD_REV" = "$pinned" ] || fail "old-rev=$OLD_REV, expected the fixture pin $pinned"
+          [ "$NEW_REV" = "$head" ] && [ "$NEW_REV" != "$pinned" ] || fail "new-rev=$NEW_REV, expected the updated lock's $head"
+          [ "$TITLE" = "chore(flake/compare-commits-action): \`${pinned:0:8}\` -> \`${head:0:8}\`" ] || fail "unexpected title: $TITLE"
+          [ "$COMMIT_MESSAGE" = "chore(flake/compare-commits-action): ${pinned:0:8} -> ${head:0:8}" ] || fail "unexpected commit message: $COMMIT_MESSAGE"
+          grep -q '^| Commit' <<<"$BODY" || fail "body has no compare-commits table"
+          grep -q "${head:0:8}" <<<"$BODY" || fail "body table does not list the new head ${head:0:8}"
+          grep -qF "also updates \`flake-dep-info-action\` \`${extra_pinned:0:8}\` ->" <<<"$BODY" || fail "body has no extra-dependency line"
+          [ -z "$PR_NUMBER" ] || fail "a pull request was created in a dry run (#$PR_NUMBER)"
+          echo "dry run OK: ${pinned:0:8} -> ${head:0:8}"
+
+      - name: Dry run again (nothing left to update)
+        id: dry_run_noop
+        uses: ./
+        with:
+          dependency: compare-commits-action
+          path: ./tests/fixture
+          github-token: ${{ github.token }}
+          pull-request-token: ${{ github.token }}
+          pull-request-author: "CI <ci@example.invalid>"
+          create-pull-request: "false"
+
+      - name: Check the no-op dry run
+        env:
+          CHANGED: ${{ steps.dry_run_noop.outputs.changed }}
+          TITLE: ${{ steps.dry_run_noop.outputs.title }}
+        run: |
+          set -euo pipefail
+          [ "$CHANGED" = false ] || { echo "::error::changed=$CHANGED, expected false"; exit 1; }
+          [ -z "$TITLE" ] || { echo "::error::title set on a no-op run: $TITLE"; exit 1; }
+          echo "no-op dry run OK"

@@ -57,6 +57,32 @@ inputs:
     required: false
     default: ""
     description: "Override the commit message. Empty means the generated message."
+  create-pull-request:
+    required: false
+    default: "true"
+    description: "Create (and optionally automerge) the pull request. `false` is a dry run: the flake is updated and the outputs are set, but no pull request is opened."
+outputs:
+  changed:
+    description: "Whether flake.lock changed (`true` or `false`)."
+    value: ${{ steps.lock_changed.outputs.changed }}
+  old-rev:
+    description: "The dependency's locked revision before the update."
+    value: ${{ steps.get_current_commit.outputs.rev }}
+  new-rev:
+    description: "The dependency's locked revision after the update."
+    value: ${{ steps.get_new_commit.outputs.rev }}
+  title:
+    description: "The pull request title (empty when flake.lock did not change)."
+    value: ${{ steps.compose.outputs.title }}
+  commit-message:
+    description: "The commit message (empty when flake.lock did not change)."
+    value: ${{ steps.compose.outputs.commit-message }}
+  body:
+    description: "The pull request body (empty when flake.lock did not change)."
+    value: ${{ steps.compose.outputs.body }}
+  pull-request-number:
+    description: "The pull request number, when one was created or updated."
+    value: ${{ steps.create_pr.outputs.pull-request-number }}
 runs:
   using: composite
   steps:
@@ -165,24 +191,48 @@ runs:
           echo "$delimiter"
         } >> "$GITHUB_OUTPUT"
 
-    - name: Create a pull request to update ${{ inputs.dependency }}
+    # Title, commit message and body, as outputs, so a dry run
+    # (`create-pull-request: false`) can be checked without opening a PR.
+    - name: Compose the pull request
       if: ${{ steps.lock_changed.outputs.changed == 'true' }}
+      id: compose
+      shell: bash
+      env:
+        TITLE: "${{ inputs.pull-request-title != '' && inputs.pull-request-title || format('chore(flake/{0}): `{1}` -> `{2}`', inputs.dependency, steps.get_current_commit.outputs.short-rev, steps.get_new_commit.outputs.short-rev) }}"
+        COMMIT_MESSAGE: "${{ inputs.commit-message != '' && inputs.commit-message || format('chore(flake/{0}): {1} -> {2}', inputs.dependency, steps.get_current_commit.outputs.short-rev, steps.get_new_commit.outputs.short-rev) }}"
+        BODY: ${{ steps.compare_commits.outputs.differences }}${{ steps.extras.outputs.body }}
+      run: |
+        set -euo pipefail
+        {
+          for name in title commit-message body; do
+            case "$name" in
+              title) value=$TITLE ;;
+              commit-message) value=$COMMIT_MESSAGE ;;
+              body) value=$BODY ;;
+            esac
+            delimiter="EOF_$(openssl rand -hex 8)"
+            printf '%s<<%s\n%s\n%s\n' "$name" "$delimiter" "$value" "$delimiter"
+          done
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Create a pull request to update ${{ inputs.dependency }}
+      if: ${{ steps.lock_changed.outputs.changed == 'true' && fromJSON(inputs.create-pull-request) }}
       id: create_pr
-      uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8
+      uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
       with:
-        commit-message: "${{ inputs.commit-message != '' && inputs.commit-message || format('chore(flake/{0}): {1} -> {2}', inputs.dependency, steps.get_current_commit.outputs.short-rev, steps.get_new_commit.outputs.short-rev) }}"
+        commit-message: ${{ steps.compose.outputs.commit-message }}
         branch: "${{ inputs.pull-request-branch-prefix }}${{ inputs.dependency }}"
         delete-branch: ${{ fromJSON(inputs.delete-branch) }}
         author: ${{ inputs.pull-request-author }}
-        title: "${{ inputs.pull-request-title != '' && inputs.pull-request-title || format('chore(flake/{0}): `{1}` -> `{2}`', inputs.dependency, steps.get_current_commit.outputs.short-rev, steps.get_new_commit.outputs.short-rev) }}"
+        title: ${{ steps.compose.outputs.title }}
         token: ${{ inputs.pull-request-token }}
-        body: ${{ steps.compare_commits.outputs.differences }}${{ steps.extras.outputs.body }}
+        body: ${{ steps.compose.outputs.body }}
         labels: ${{ inputs.pull-request-labels }}
         push-to-fork: ${{ inputs.push-to-fork }}
 
     - name: Set the PR to automerge
       if: ${{ steps.create_pr.outputs.pull-request-operation == 'created' && fromJSON(inputs.automerge) }}
-      uses: peter-evans/enable-pull-request-automerge@a660677d5469627102a1c1e11409dd063606628d # v3
+      uses: peter-evans/enable-pull-request-automerge@a660677d5469627102a1c1e11409dd063606628d # v3.0.0
       with:
         token: ${{ inputs.pull-request-token }}
         pull-request-number: ${{ steps.create_pr.outputs.pull-request-number }}

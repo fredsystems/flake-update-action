@@ -1,0 +1,44 @@
+{
+  "nodes": {
+    "compare-commits-action": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1775497309,
+        "narHash": "sha256-RsQndcwf/64SCUPNIDIqRIwocag/wXv8Nojhy7MDTbg=",
+        "owner": "fredsystems",
+        "repo": "compare-commits-action",
+        "rev": "4b8ccdd548c91f1a7c4495c8662077922434b467",
+        "type": "github"
+      },
+      "original": {
+        "owner": "fredsystems",
+        "repo": "compare-commits-action",
+        "type": "github"
+      }
+    },
+    "flake-dep-info-action": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1775492942,
+        "narHash": "sha256-4+jJIlG23huli7xZhDvT8pKmsN4CAQu/w/xOngMJ0Tg=",
+        "owner": "fredsystems",
+        "repo": "flake-dep-info-action",
+        "rev": "b4add987ae79db4a716a015ada300814efe8ecdd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "fredsystems",
+        "repo": "flake-dep-info-action",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "compare-commits-action": "compare-commits-action",
+        "flake-dep-info-action": "flake-dep-info-action"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

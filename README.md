@@ -86,9 +86,12 @@ inputs:
     description: "Whether to set the pull request to automatically merge on success. Requires that the automerge feature is enabled on GitHub."
     default: "false"
   path:
-    require: false
-    description: "Path to the flake file."
+    required: false
+    description: "Path to the flake"
     default: "./"
+  push-to-fork:
+    required: false
+    description: "Push to fork"
   extra-dependencies:
     required: false
     default: ""
@@ -101,4 +104,31 @@ inputs:
     required: false
     default: ""
     description: "Override the commit message. Empty means the generated message."
+  create-pull-request:
+    required: false
+    default: "true"
+    description: "Create (and optionally automerge) the pull request. `false` is a dry run: the flake is updated and the outputs are set, but no pull request is opened."
+```
+
+## Outputs
+
+Set on every run, so a dry run (`create-pull-request: "false"`) can be checked
+without opening a pull request.
+
+```yaml
+outputs:
+  changed:
+    description: "Whether flake.lock changed (`true` or `false`)."
+  old-rev:
+    description: "The dependency's locked revision before the update."
+  new-rev:
+    description: "The dependency's locked revision after the update."
+  title:
+    description: "The pull request title (empty when flake.lock did not change)."
+  commit-message:
+    description: "The commit message (empty when flake.lock did not change)."
+  body:
+    description: "The pull request body (empty when flake.lock did not change)."
+  pull-request-number:
+    description: "The pull request number, when one was created or updated."
 ```
